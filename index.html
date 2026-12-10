@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Live Proofer">
+<meta name="theme-color" content="#121314">
+<title>Live Proofer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE  calm, booth-quiet tool; nothing moves but the reading line
+   IDEA   a teleprompter on a music stand, with a proofer's pencil marks in the margin
+   PICTURE the script itself, large, read words fading, flags marked in place
+   COLOUR night ground, warm paper ink, teal for "you are here", red/orange/violet for flags
+   TYPE   Literata for the script, Inter for controls */
+:root{color-scheme:dark;--bg:#121314;--bar:#1a1c1e;--line:#2a2d30;--ink:#ece6da;--dim:#7d786f;--soft:#a9a397;--here:#3cc6b4;--hereBg:rgba(60,198,180,.14);--miss:#ff6b6b;--sub:#ffb454;--add:#b39dff;--ok:#6fcf8f;--sheet:#1c1e20}
+:root[data-theme=light]{color-scheme:light;--bg:#faf7f1;--bar:#f1ede4;--line:#ddd7cb;--ink:#1d1b18;--dim:#a39d92;--soft:#5f5a52;--here:#0f8a7b;--hereBg:rgba(15,138,123,.12);--miss:#d93636;--sub:#c26a00;--add:#6b4fd8;--ok:#278a4a;--sheet:#fffdf8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;border:1px solid var(--line);background:var(--bar);border-radius:10px;padding:0 14px;cursor:pointer}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--here);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{position:fixed;inset:0 0 auto 0;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:calc(env(safe-area-inset-top) + 8px) max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));background:var(--bar);border-bottom:1px solid var(--line)}
+.top select{min-height:44px;max-width:min(42vw,320px);border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:0 10px;font-size:16px}
+.go{background:var(--here);color:#06201c;border-color:transparent;font-weight:600;min-width:118px}
+.go.on{background:var(--miss);color:#fff}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--soft);white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--dim)}
+.dot.live{background:var(--here);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.sp{flex:1}
+.cnt{font-variant-numeric:tabular-nums}
+.cnt b{color:var(--miss)}
+</style>
+<header class="top" id="top">
+  <button class="go" id="go" aria-pressed="false">Start</button>
+  <select id="chap" aria-label="Chapter"></select>
+  <span class="chip"><span class="dot" id="dot"></span><span id="state">Paused</span></span>
+  <span class="chip cnt" id="clock" title="Session time">0:00</span>
+  <span class="sp"></span>
+  <button id="bFlags" class="cnt">Flags <b id="nFlags">0</b></button>
+  <button id="bScript">Script</button>
+  <button id="bSet" aria-label="Settings">Settings</button>
+</header>
+
+<style>
+.prompt{position:fixed;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:calc(var(--topH,64px) + 22vh) max(6vw,20px) 70vh}
+.script{max-width:34em;margin:0 auto;font-family:Literata,Georgia,serif;font-size:var(--fs,34px);line-height:var(--lh,1.55)}
+.script p{margin:0 0 .9em}
+.script p.h{font-weight:600;margin-top:1.2em}
+.w{border-radius:4px;padding:0 .04em;cursor:pointer;transition:color .3s}
+.w.rd{color:var(--dim)}
+.w.here{background:var(--hereBg);box-shadow:0 2px 0 var(--here);color:var(--ink)}
+.w.f-miss{color:var(--miss);text-decoration:line-through 2px;text-decoration-color:var(--miss)}
+.w.f-sub{color:var(--sub);text-decoration:underline wavy;text-decoration-color:var(--sub);text-underline-offset:.18em}
+.w.f-add{box-shadow:inset 3px 0 0 var(--add)}
+.w.f-add::before{content:"‸";color:var(--add);font-weight:600;margin-right:.05em}
+.hideflags .w.f-miss,.hideflags .w.f-sub{color:inherit;text-decoration:none}
+.hideflags .w.f-add{box-shadow:none}.hideflags .w.f-add::before{content:none}
+.empty{max-width:30em;margin:0 auto;font-size:18px;color:var(--soft)}
+.empty h1{font:600 clamp(30px,5vw,44px)/1.08 Literata,Georgia,serif;color:var(--ink);margin:0 0 .4em;text-wrap:balance}
+.empty .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+.heard{position:fixed;inset:auto 0 0 0;z-index:4;padding:8px max(16px,env(safe-area-inset-left)) calc(env(safe-area-inset-bottom) + 10px);background:linear-gradient(transparent,var(--bg) 35%);font-size:15px;color:var(--soft);pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.heard i{color:var(--dim);font-style:normal}
+</style>
+<main class="prompt" id="prompt">
+  <div class="script" id="script"></div>
+</main>
+<div class="heard" id="heard"></div>
+
+<style>
+.pop{position:fixed;z-index:8;max-width:min(360px,92vw);background:var(--sheet);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.35);display:none}
+.pop.open{display:block}
+.pop .q{font:600 20px/1.3 Literata,Georgia,serif;margin:0 0 6px}
+.pop .msg{margin:0 0 4px;font-size:15px}
+.pop .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:99px;border:1px solid currentColor}
+.t-miss,.t-skip{color:var(--miss)}.t-sub{color:var(--sub)}.t-add{color:var(--add)}.t-fixed{color:var(--ok)}.t-ign{color:var(--dim)}
+</style>
+<div class="pop" id="pop" role="dialog" aria-label="Word"></div>
+
+<style>
+.scrim{position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.45);display:none}
+.scrim.open{display:block}
+.sheet{position:fixed;z-index:10;top:0;right:0;bottom:0;width:min(560px,100vw);background:var(--sheet);border-left:1px solid var(--line);transform:translateX(105%);transition:transform .25s;display:flex;flex-direction:column}
+.sheet.open{transform:none}
+.sheet header{display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 12px) 18px 12px;border-bottom:1px solid var(--line)}
+.sheet h2{font:600 24px/1.1 Literata,Georgia,serif;margin:0;flex:1}
+.sheet .body{overflow-y:auto;padding:16px 18px calc(env(safe-area-inset-bottom) + 24px);flex:1}
+.sheet label{display:block;font-weight:500;margin:16px 0 6px}
+.sheet .hint{font-size:14px;color:var(--soft);margin:4px 0 0}
+.sheet textarea{width:100%;min-height:200px;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px;font-size:16px;line-height:1.45}
+.sheet select,.sheet input[type=range]{width:100%}
+.sheet select{min-height:44px;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:0 10px;font-size:16px}
+.sheet .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.tog{display:flex!important;align-items:center;gap:10px;font-weight:400!important;min-height:44px}
+.tog input{width:22px;height:22px;accent-color:var(--here)}
+.sum{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 12px;font-size:15px;color:var(--soft)}
+.sum b{font-size:26px;display:block;color:var(--ink);font-variant-numeric:tabular-nums}
+.fl{list-style:none;margin:0;padding:0}
+.fl li{border-top:1px solid var(--line);padding:12px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}
+.fl .ctx{font-family:Literata,Georgia,serif;font-size:17px;grid-column:1}
+.fl .ctx mark{background:none;color:var(--miss);font-weight:600}
+.fl .meta{font-size:13px;color:var(--soft);grid-column:1;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.fl .act{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;gap:6px}
+.fl .act button{min-height:38px;font-size:14px;padding:0 10px}
+.fl li.done{opacity:.55}
+.note{font-size:14px;color:var(--soft);margin-top:10px}
+</style>
+<div class="scrim" id="scrim"></div>
+
+<section class="sheet" id="shScript" aria-label="Script">
+  <header><h2>Script</h2><button data-close>Done</button></header>
+  <div class="body">
+    <label for="file">Open a manuscript</label>
+    <input type="file" id="file" accept=".txt,.md,.docx,.html,.htm,text/plain">
+    <p class="hint">Text, Word (.docx) or HTML. For a PDF, copy the text and paste it below.</p>
+    <label for="txt">Or paste the text</label>
+    <textarea id="txt" placeholder="Paste a chapter or the whole book. Lines that start with Chapter, Prologue, Epilogue or Part become chapters."></textarea>
+    <div class="row"><button id="useTxt" class="go">Use this text</button><button id="sample">Load a sample passage</button></div>
+    <p class="note">The script stays in this browser on this iPad. Nothing is uploaded except the audio the speech recognizer listens to.</p>
+  </div>
+</section>
+
+<section class="sheet" id="shFlags" aria-label="Flags">
+  <header><h2>Flags</h2><button data-close>Done</button></header>
+  <div class="body">
+    <div class="sum" id="sum"></div>
+    <div class="row"><button id="copyRep">Copy report</button><button id="csv">Download CSV</button><button id="clearCh">Clear this chapter</button></div>
+    <label class="tog"><input type="checkbox" id="showDone"> Show fixed and ignored</label>
+    <ul class="fl" id="fl"></ul>
+    <p class="note" id="unplaced"></p>
+  </div>
+</section>
+
+<section class="sheet" id="shSet" aria-label="Settings">
+  <header><h2>Settings</h2><button data-close>Done</button></header>
+  <div class="body">
+    <label for="fs">Text size <span id="fsV"></span></label>
+    <input type="range" id="fs" min="22" max="64" step="1">
+    <label for="lh">Line spacing <span id="lhV"></span></label>
+    <input type="range" id="lh" min="1.3" max="2.2" step="0.05">
+    <label for="theme">Theme</label>
+    <select id="theme"><option value="dark">Dark (booth)</option><option value="light">Light</option></select>
+    <label for="lang">Recognition language</label>
+    <select id="lang"><option>en-US</option><option>en-GB</option><option>en-CA</option><option>en-AU</option><option>en-IE</option><option>en-NZ</option></select>
+    <label for="sens">Sensitivity</label>
+    <select id="sens"><option value="normal">Normal: flag every mismatch</option><option value="relaxed">Relaxed: forgive near-misses on long words</option></select>
+    <label class="tog"><input type="checkbox" id="names"> Go easy on names (capitalized words)</label>
+    <label class="tog"><input type="checkbox" id="showF"> Show flags in the script while reading</label>
+    <label class="tog"><input type="checkbox" id="showH"> Show what it hears at the bottom</label>
+    <label class="tog"><input type="checkbox" id="auto"> Scroll to follow my voice</label>
+    <label for="alts">Names and hard words</label>
+    <textarea id="alts" placeholder="Siobhan = shivon, chevonne&#10;Kerrigan = carrigan"></textarea>
+    <p class="hint">One per line: the word as written, then what the recognizer might hear instead. Those won't be flagged.</p>
+    <label>Session</label>
+    <div class="row"><button id="resetClock">Reset session clock</button></div>
+    <p class="note" id="support"></p>
+  </div>
+</section>
+
+<script>
+//CORE>
+const ABBR={mr:'mister',mrs:'missus',ms:'miz',dr:'doctor',st:'saint',jr:'junior',sr:'senior',vs:'versus',ok:'okay',til:'till',till:'till',towards:'toward',gonna:'going to'};
+const ONES='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const TENS=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+const ORD={1:'first',2:'second',3:'third',4:'fourth',5:'fifth',6:'sixth',7:'seventh',8:'eighth',9:'ninth',10:'tenth',11:'eleventh',12:'twelfth'};
+const FILL=new Set(['um','uh','umm','uhh','erm','er','hmm','mm','ah']);
+function n2w(n){
+  if(n<20)return ONES[n];
+  if(n<100)return TENS[Math.floor(n/10)]+(n%10?' '+ONES[n%10]:'');
+  if(n<1000)return ONES[Math.floor(n/100)]+' hundred'+(n%100?' '+n2w(n%100):'');
+  if(n<1e6)return n2w(Math.floor(n/1000))+' thousand'+(n%1000?' '+n2w(n%1000):'');
+  if(n<1e9)return n2w(Math.floor(n/1e6))+' million'+(n%1e6?' '+n2w(n%1e6):'');
+  return String(n);
+}
+function numWords(s){
+  const n=parseInt(s,10);
+  if(s.length===4&&n>=1100&&n<=2099&&!(n>=2000&&n<2010)){
+    const a=Math.floor(n/100),b=n%100;
+    return n2w(a)+' '+(b===0?'hundred':b<10?'oh '+n2w(b):n2w(b));
+  }
+  return n2w(n);
+}
+function normTok(t){
+  const out=[];
+  for(let part of String(t).split(/[-–—\/]+/)){
+    let s=part.toLowerCase().replace(/[’‘`]/g,"'");
+    const dollar=s.includes('$'),pct=s.includes('%');
+    s=s.replace(/[^a-z0-9']/g,'').replace(/^'+|'+$/g,'');
+    if(!s)continue;
+    let m;
+    if(/^\d+$/.test(s)){out.push(...numWords(s).split(' '));if(dollar)out.push('dollars');if(pct)out.push('percent');continue}
+    if((m=s.match(/^(\d+)(st|nd|rd|th)$/))){const v=+m[1];out.push(...(ORD[v]?[ORD[v]]:numWords(m[1]).split(' ')));continue}
+    s=s.replace(/'/g,'');
+    if(ABBR[s]){out.push(...ABBR[s].split(' '));continue}
+    out.push(s);
+  }
+  return out;
+}
+function lev(a,b){
+  if(a===b)return 0;const m=a.length,n=b.length;if(!m)return n;if(!n)return m;
+  let p=new Array(n+1),c=new Array(n+1);for(let j=0;j<=n;j++)p[j]=j;
+  for(let i=1;i<=m;i++){c[0]=i;for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));[p,c]=[c,p]}
+  return p[n];
+}
+function sim(a,b){return 1-lev(a,b)/Math.max(a.length,b.length)}
+function STRICT(o){return {alts:o.alts}}
+const MAG=new Set(['hundred','thousand','million','billion']);
+function fixA(a,get,set){for(let i=0;i+1<a.length;i++)if(get(a[i])==='a'&&MAG.has(get(a[i+1])))set(a[i],'one',a,i);return a}
+function same(h,sw,o){
+  const s=sw.w;
+  if(h===s)return true;
+  const a=o.alts&&o.alts.get(s);if(a&&a.has(h))return true;
+  if(o.names&&sw.name&&h[0]===s[0]&&Math.abs(h.length-s.length)<=3&&sim(h,s)>=0.6)return true;
+  if(o.relaxed&&s.length>=6&&h.length>=5&&sim(h,s)>=0.8)return true;
+  return false;
+}
+// paragraphs -> display tokens + flat normalized word list
+function buildChapter(paras){
+  const disp=[],W=[];let sentStart=true;
+  paras.forEach((para,p)=>{
+    sentStart=true;
+    for(const t of para.text.split(/\s+/).filter(Boolean)){
+      const ws=normTok(t),d=disp.length;
+      const cap=/^[“"‘'(]*[A-Z]/.test(t)&&!/^[“"‘'(]*I$/.test(t.replace(/[^A-Za-z“"‘'(]/g,''));
+      disp.push({t,p,w0:W.length,w1:W.length+ws.length});
+      ws.forEach((w,i)=>W.push({w,d,name:cap&&!sentStart&&i===0}));
+      sentStart=/[.!?:]["”’')]*$/.test(t);
+    }
+  });
+  fixA(W,x=>x.w,x=>{x.w='one'});
+  return {disp,W};
+}
+function parseHeard(text){return fixA(text.split(/\s+/).flatMap(normTok).filter(w=>!FILL.has(w)),x=>x,(x,v,a,i)=>{a[i]=v})}
+// semi-global alignment of heard words H against script W near pos
+function align(W,pos,H,o,global){
+  const m=H.length;if(!m)return {ok:false};
+  const N=W.length;
+  const lo=global?0:Math.max(0,pos-150),hi=global?N:Math.min(N,pos+m*2+250),n=hi-lo;
+  if(n<=0)return {ok:false};
+  const D=[],B=[];
+  for(let i=0;i<=m;i++){D.push(new Float64Array(n+1));B.push(new Int8Array(n+1))}
+  for(let j=0;j<=n;j++){const k=lo+j;D[0][j]=global?0:(k<=pos?0.04*(pos-k):Math.min(k-pos,8)*0.9)}
+  for(let i=1;i<=m;i++){
+    D[i][0]=D[i-1][0]+1;B[i][0]=2;
+    for(let j=1;j<=n;j++){
+      const sw=W[lo+j-1];
+      let best=D[i-1][j-1]+(same(H[i-1],sw,o)?0:1),b=1,v;
+      if((v=D[i-1][j]+1)<best){best=v;b=2}
+      if((v=D[i][j-1]+1)<best){best=v;b=3}
+      if(i>=2&&(v=D[i-2][j-1])<best&&same(H[i-2]+H[i-1],sw,STRICT(o))){best=v;b=4}
+      if(j>=2&&(v=D[i-1][j-2])<best&&H[i-1]===W[lo+j-2].w+sw.w){best=v;b=5}
+      D[i][j]=best;B[i][j]=b;
+    }
+  }
+  let ej=0,bv=Infinity;
+  for(let j=0;j<=n;j++)if(D[m][j]<bv-1e-9){bv=D[m][j];ej=j}
+  let ops=[],i=m,j=ej;
+  while(i>0){
+    const b=B[i][j];
+    if(b===1){const sw=W[lo+j-1],ok=same(H[i-1],sw,o);ops.push({t:ok?'m':'s',k:lo+j-1,h:H[i-1]});i--;j--}
+    else if(b===2){ops.push({t:'i',k:lo+j,h:H[i-1]});i--}
+    else if(b===3){ops.push({t:'d',k:lo+j-1});j--}
+    else if(b===4){ops.push({t:'m',k:lo+j-1,h:H[i-2]+' '+H[i-1]});i-=2;j--}
+    else{ops.push({t:'m',k:lo+j-2},{t:'m',k:lo+j-1});i--;j-=2}
+  }
+  ops.reverse();
+  const s=lo+j,e=lo+ej;
+  // talk before/after the reading (e.g. "okay, pickup") is not an added word
+  let a=0;while(a<ops.length&&ops[a].t==='i')a++;if(a>=2)ops=ops.slice(a);
+  let z=0;while(z<ops.length&&ops[ops.length-1-z].t==='i')z++;if(z>=2)ops=ops.slice(0,ops.length-z);
+  const matched=ops.filter(x=>x.t==='m').length;
+  let ok;
+  if(m<2)ok=matched===1&&Math.abs(s-pos)<=3;
+  else ok=matched>=Math.max(2,Math.ceil((global?0.8:0.55)*m));
+  return {ok,s,e,ops,matched};
+}
+// Proofing session state over one chapter
+function Session(W){
+  this.W=W;this.pos=0;this.read=new Uint8Array(W.length);this.flags=[];this.take=0;this.unplaced=[];
+}
+Session.prototype.open=function(){return this.flags.filter(f=>f.status==='open')};
+Session.prototype.commit=function(text,o,now){
+  const H=parseHeard(text);if(!H.length)return null;
+  let r=align(this.W,this.pos,H,o,false),jump=false;
+  if(!r.ok&&H.length>=4){const g=align(this.W,this.pos,H,o,true);if(g.ok){r=g;jump=true}}
+  if(!r.ok){
+    // a skipped line inside one phrase breaks the match: try each half on its own
+    const raw=text.trim().split(/\s+/);
+    if(raw.length>=6&&!(o&&o.noSplit)){
+      const h=Math.floor(raw.length/2),a=this.commit(raw.slice(0,h).join(' '),o,now),b=this.commit(raw.slice(h).join(' '),o,now);
+      if(a||b){const changed=new Set([...(a?a.changed:[]),...(b?b.changed:[])]);return {r:(b||a).r,jump:false,changed}}
+      return null;
+    }
+    this.unplaced.push(text.trim());if(this.unplaced.length>30)this.unplaced.shift();return null}
+  const take=++this.take,t=now||0,changed=new Set();
+  // a new reading of this stretch replaces what the earlier take said about it
+  for(const f of this.flags)if(f.status!=='fixed'&&f.k>=r.s&&f.k<r.e){f.status='fixed';f.fixedTake=take;changed.add(f.k)}
+  const add=(type,k,h)=>{if(k<0||k>=this.W.length)return;this.flags.push({id:this.flags.length+1,type,k,heard:h||'',status:'open',take,t});changed.add(k)};
+  if(!jump&&r.s>this.pos&&r.s-this.pos<=30)for(let k=this.pos;k<r.s;k++)if(!this.read[k])add('skip',k);
+  for(const x of r.ops){
+    if(x.t==='s')add('sub',x.k,x.h);
+    else if(x.t==='d')add('miss',x.k);
+    else if(x.t==='i')add('add',Math.min(x.k,this.W.length-1),x.h);
+  }
+  for(let k=r.s;k<r.e;k++){this.read[k]=1;changed.add(k)}
+  if(!jump&&r.s>this.pos)for(let k=this.pos;k<r.s;k++){this.read[k]=1;changed.add(k)}
+  this.pos=r.e;
+  return {r,jump,changed};
+};
+//<CORE
+</script>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem('lp.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('lp.'+k,JSON.stringify(v))}catch(e){}}};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const S=Object.assign({fs:34,lh:1.55,theme:'dark',lang:'en-US',sens:'normal',names:true,showF:true,showH:true,auto:true,alts:''},store.get('settings',{}));
+let chapters=[],ci=0,disp=[],W=[],sess=null,live=0,opts={};
+let rec=null,want=false,seg={},clock0=store.get('clock0',0),clockRun=0,wl=null,holdScroll=0;
+
+const SAMPLE=`Chapter One
+
+The ferry left Harrow Point at a quarter past six, and Maren Kessely stood at the rail with her collar turned up against the spray. She had made this crossing a hundred times, but never in October, and never alone.
+
+"You'll want to sit inside," the deckhand told her. "Wind's coming round from the north."
+
+She thanked him and stayed where she was. Out past the breakwater, the water turned the colour of slate, and the island rose out of the mist exactly as her grandmother had described it: three hills, one lighthouse, and a single road that went nowhere in particular.`;
+
+function applySettings(){
+  const r=document.documentElement;r.dataset.theme=S.theme;
+  r.style.setProperty('--fs',S.fs+'px');r.style.setProperty('--lh',S.lh);
+  document.querySelector('meta[name=theme-color]').content=S.theme==='dark'?'#121314':'#faf7f1';
+  $('script').classList.toggle('hideflags',!S.showF);
+  $('heard').style.display=S.showH?'':'none';
+  $('fsV').textContent=S.fs+' px';$('lhV').textContent=(+S.lh).toFixed(2);
+  const alts=new Map();
+  for(const line of S.alts.split('\n')){
+    const [a,b]=line.split('=');if(!a||!b)continue;
+    const key=normTok(a.trim()).join('');if(!key)continue;
+    const set=alts.get(key)||new Set();
+    for(const v of b.split(','))set.add(normTok(v.trim()).join(''));
+    alts.set(key,set);
+  }
+  opts={alts,names:S.names,relaxed:S.sens==='relaxed'};
+  store.set('settings',S);
+}
+function bindSettings(){
+  for(const id of ['fs','lh','theme','lang','sens','alts']){const el=$(id);el.value=S[id];el.addEventListener('input',()=>{S[id]=el.type==='range'?+el.value:el.value;applySettings();if(id==='lang'&&want)restart()})}
+  for(const id of ['names','showF','showH','auto']){const el=$(id);el.checked=!!S[id];el.addEventListener('change',()=>{S[id]=el.checked;applySettings()})}
+}
+
+// ---------- script ----------
+function splitChapters(text){
+  const lines=text.replace(/\r/g,'').split(/\n+/).map(s=>s.trim()).filter(Boolean);
+  const out=[];let cur=null;
+  const isHead=s=>s.length<80&&/^(chapter|prologue|epilogue|part|interlude|afterword|foreword|introduction|preface)\b/i.test(s);
+  for(const s of lines){
+    if(isHead(s)||!cur){cur={title:isHead(s)?s:'Opening',paras:[]};out.push(cur)}
+    cur.paras.push({text:s,h:isHead(s)});
+  }
+  if(out.length===1&&out[0].title==='Opening')out[0].title='Whole script';
+  return out;
+}
+function loadText(text,keepCh){
+  text=text.trim();if(!text)return;
+  store.set('script',text);
+  chapters=splitChapters(text);
+  $('chap').innerHTML=chapters.map((c,i)=>`<option value="${i}">${esc(c.title)}</option>`).join('');
+  openChapter(keepCh?Math.min(store.get('ch',0),chapters.length-1):0);
+}
+function chKey(){const c=chapters[ci];let h=0;const s=c.title+c.paras.map(p=>p.text).join('|');for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return 'sess.'+h}
+function openChapter(i){
+  ci=+i;$('chap').value=ci;store.set('ch',ci);
+  const c=chapters[ci];({disp,W}=buildChapter(c.paras));
+  sess=new Session(W);
+  const saved=store.get(chKey(),null);
+  if(saved&&saved.n===W.length){Object.assign(sess,{pos:saved.pos,flags:saved.flags,take:saved.take,unplaced:saved.unplaced||[]});saved.read.forEach(([a,b])=>{for(let k=a;k<b;k++)sess.read[k]=1})}
+  live=sess.pos;
+  let html='',p=-1;
+  disp.forEach((d,j)=>{if(d.p!==p){if(p>=0)html+='</p> ';p=d.p;html+=`<p${c.paras[p].h?' class="h"':''}>`}html+=`<span class="w" data-d="${j}">${esc(d.t)}</span> `});
+  $('script').innerHTML=html+'</p>';
+  disp.forEach((d,j)=>paint(j));
+  markHere();counts();
+  requestAnimationFrame(()=>follow(true));
+}
+function saveSess(){
+  if(!sess)return;const runs=[];let a=-1;
+  for(let k=0;k<=sess.read.length;k++){if(k<sess.read.length&&sess.read[k]){if(a<0)a=k}else if(a>=0){runs.push([a,k]);a=-1}}
+  store.set(chKey(),{n:W.length,pos:sess.pos,flags:sess.flags,take:sess.take,read:runs,unplaced:sess.unplaced});
+}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function span(j){return $('script').children.length?document.querySelector(`.w[data-d="${j}"]`):null}
+function paint(j){
+  const el=span(j);if(!el)return;const d=disp[j];
+  let rd=d.w1>d.w0,miss=0,sub=0,add=0;
+  for(let k=d.w0;k<d.w1;k++)if(!sess.read[k])rd=false;
+  for(const f of sess.flags){if(f.status!=='open'||f.k<d.w0||f.k>=d.w1)continue;if(f.type==='miss'||f.type==='skip')miss=1;else if(f.type==='sub')sub=1;else add=1}
+  el.className='w'+(rd?' rd':'')+(miss?' f-miss':sub?' f-sub':'')+(add?' f-add':'');
+}
+function markHere(){
+  document.querySelectorAll('.w.here').forEach(e=>e.classList.remove('here'));
+  const k=Math.min(live,W.length-1);if(k<0)return;
+  const el=span(W[k].d);if(el)el.classList.add('here');
+}
+function follow(instant){
+  if(!S.auto&&!instant)return;if(Date.now()<holdScroll&&!instant)return;
+  const el=document.querySelector('.w.here');if(!el)return;
+  const pr=$('prompt'),r=el.getBoundingClientRect(),target=pr.scrollTop+r.top-(pr.clientHeight*0.34);
+  if(Math.abs(target-pr.scrollTop)>parseFloat(getComputedStyle(el).fontSize)*0.9)pr.scrollTo({top:target,behavior:instant?'auto':'smooth'});
+}
+function counts(){$('nFlags').textContent=groups(false).length}
+
+// ---------- recognition ----------
+function setState(t,on){$('state').textContent=t;$('dot').classList.toggle('live',!!on)}
+function startRec(){
+  rec=new SR();seg={};
+  rec.lang=S.lang;rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
+  rec.onstart=()=>setState('Listening',true);
+  rec.onresult=e=>{
+    let interim='';
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const r=e.results[i],txt=r[0].transcript,words=txt.trim().split(/\s+/).filter(Boolean),c=seg[i]||0;
+      if(r.isFinal){if(words.length>c)commit(words.slice(c).join(' '));seg[i]=words.length}
+      else{if(words.length-c>24){const up=words.length-4;commit(words.slice(c,up).join(' '));seg[i]=up}interim+=words.slice(seg[i]||0).join(' ')+' '}
+    }
+    onInterim(interim.trim());
+  };
+  rec.onerror=e=>{
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){want=false;ui();setState('Mic blocked');showSupport('Safari was refused the microphone or speech recognition. On the iPad: Settings › Apps › Safari › Microphone → Allow, and make sure Siri & Dictation is turned on. Then reload this page.')}
+    else if(e.error==='network')setState('No connection');
+  };
+  rec.onend=()=>{if(want){setState('Reconnecting',true);setTimeout(()=>{if(want)try{startRec()}catch(x){}},200)}else setState('Paused')};
+  try{rec.start()}catch(x){}
+}
+function restart(){try{rec&&rec.abort()}catch(x){}}
+function toggle(){
+  if(!SR){openSheet('shSet');return}
+  if(!chapters.length){openSheet('shScript');return}
+  want=!want;
+  if(want){if(!clock0){clock0=Date.now();store.set('clock0',clock0)}startRec();lock()}
+  else{try{rec&&rec.stop()}catch(x){}setState('Paused');unlock();onInterim('')}
+  ui();
+}
+function ui(){const g=$('go');g.textContent=want?'Pause':'Start';g.classList.toggle('on',want);g.setAttribute('aria-pressed',want)}
+function commit(text){
+  if(!sess)return;
+  const res=sess.commit(text,opts,clock0?Date.now()-clock0:0);
+  heardLine(text,!res);
+  if(!res){counts();saveSess();return}
+  const ds=new Set();for(const k of res.changed)if(W[k])ds.add(W[k].d);
+  ds.forEach(paint);
+  live=sess.pos;markHere();follow();counts();saveSess();
+}
+function onInterim(t){
+  if(t){const H=parseHeard(t);const r=align(W,sess.pos,H,opts,false);if(r.ok&&r.e>=sess.pos){live=r.e;markHere();follow()}}
+  heardLine(t,false,true);
+}
+let lastFinal='';
+function heardLine(t,unplaced,interim){
+  if(!interim&&t)lastFinal=(unplaced?'(not in script) ':'')+t;
+  $('heard').innerHTML=esc(lastFinal.split(/\s+/).slice(-14).join(' '))+(interim&&t?' <i>'+esc(t)+'</i>':'');
+}
+async function lock(){try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen')}catch(x){}}
+function unlock(){try{wl&&wl.release()}catch(x){}wl=null}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&want)lock()});
+setInterval(()=>{if(!clock0){$('clock').textContent='0:00';return}const s=Math.floor((Date.now()-clock0)/1000);$('clock').textContent=fmt(s)},1000);
+function fmt(s){const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`}
+
+// ---------- flags ----------
+const LABEL={miss:'Missed',skip:'Skipped',sub:'Misread',add:'Added'};
+function groups(all){
+  const fs=sess?sess.flags.filter(f=>all||f.status==='open').slice().sort((a,b)=>a.k-b.k||a.id-b.id):[];
+  const out=[];
+  for(const f of fs){
+    const g=out[out.length-1];
+    if(g&&(f.type==='miss'||f.type==='skip')&&g.type===f.type&&g.status===f.status&&g.take===f.take&&f.k===g.k1+1){g.k1=f.k;g.ids.push(f.id);continue}
+    out.push({type:f.type,k0:f.k,k1:f.k,heard:f.heard,status:f.status,take:f.take,t:f.t,ids:[f.id]});
+  }
+  return out;
+}
+function words(a,b){return disp.slice(a,b).map(d=>d.t).join(' ')}
+function ctx(g){const d0=W[g.k0].d,d1=W[g.k1].d;return {pre:words(Math.max(0,d0-6),d0),hit:words(d0,d1+1),post:words(d1+1,d1+7)}}
+function desc(g){return g.type==='sub'?`Heard “${g.heard}”`:g.type==='add'?`Added “${g.heard}” before this`:g.type==='skip'?'Skipped while reading':'Missed'}
+function renderFlags(){
+  const all=sess?sess.flags:[],o=all.filter(f=>f.status==='open').length,fx=all.filter(f=>f.status==='fixed').length,ig=all.filter(f=>f.status==='ignored').length;
+  $('sum').innerHTML=`<span><b>${groups(false).length}</b>open</span><span><b>${groups(true).filter(g=>g.status==='fixed').length}</b>fixed on a retake</span><span><b>${groups(true).filter(g=>g.status==='ignored').length}</b>ignored</span>`;
+  const gs=groups($('showDone').checked);
+  $('fl').innerHTML=gs.length?gs.map((g,i)=>{const c=ctx(g);const st=g.status==='fixed'?'<span class="tag t-fixed">Fixed on retake</span>':g.status==='ignored'?'<span class="tag t-ign">Ignored</span>':'';
+    return `<li class="${g.status==='open'?'':'done'}"><div class="ctx">…${esc(c.pre)} <mark>${esc(c.hit)}</mark> ${esc(c.post)}…</div>
+    <div class="meta"><span class="tag t-${g.type}">${LABEL[g.type]}</span>${g.type==='sub'||g.type==='add'?`<span>heard “${esc(g.heard)}”</span>`:''}<span>${fmt(Math.floor(g.t/1000))}</span>${st}</div>
+    <div class="act"><button data-jump="${g.k0}">Go to</button>${g.status==='open'?`<button data-ign="${g.ids.join(',')}">Ignore</button>`:''}</div></li>`}).join('')
+    :'<li><div class="ctx">No flags yet.</div><div class="meta">Start reading and anything that doesn\'t match the script shows up here.</div></li>';
+  $('unplaced').textContent=sess&&sess.unplaced.length?'Heard but not matched to the script: '+sess.unplaced.slice(-5).map(s=>'“'+s+'”').join(' · '):'';
+}
+function ignore(ids){for(const f of sess.flags)if(ids.includes(f.id)&&f.status==='open'){f.status='ignored';paint(W[f.k].d)}counts();saveSess()}
+function report(){
+  const c=chapters[ci];const gs=groups(false);
+  return `${c.title} — ${gs.length} open flag${gs.length===1?'':'s'}\n\n`+gs.map((g,i)=>{const x=ctx(g);return `${i+1}. [${fmt(Math.floor(g.t/1000))}] ${LABEL[g.type]}: …${x.pre} [${x.hit}] ${x.post}…${g.heard?`  (heard “${g.heard}”)`:''}`}).join('\n');
+}
+function csv(){
+  const q=s=>'"'+String(s).replace(/"/g,'""')+'"';
+  const rows=[['Chapter','Flag','Type','Session time','Script text','Context','Heard','Status']];
+  groups(true).forEach((g,i)=>{const x=ctx(g);rows.push([chapters[ci].title,i+1,LABEL[g.type],fmt(Math.floor(g.t/1000)),x.hit,`${x.pre} [${x.hit}] ${x.post}`,g.heard,g.status])});
+  return rows.map(r=>r.map(q).join(',')).join('\r\n');
+}
+async function copy(text,btn){try{await navigator.clipboard.writeText(text);flash(btn,'Copied')}catch(x){flash(btn,'Copy failed')}}
+function flash(btn,t){const o=btn.textContent;btn.textContent=t;setTimeout(()=>btn.textContent=o,1500)}
+
+// ---------- word popover ----------
+function showPop(j,el){
+  const d=disp[j],fs=sess.flags.filter(f=>f.k>=d.w0&&f.k<d.w1&&f.status==='open');
+  const pop=$('pop');
+  pop.innerHTML=`<p class="q">${esc(d.t)}</p>`+fs.map(f=>`<p class="msg"><span class="tag t-${f.type}">${LABEL[f.type]}</span> ${f.type==='sub'?`heard “${esc(f.heard)}”`:f.type==='add'?`heard “${esc(f.heard)}” before this word`:''}</p>`).join('')
+   +`<div class="row"><button data-here="${d.w0}" class="go">Start reading here</button>${fs.length?`<button data-ign="${fs.map(f=>f.id).join(',')}">Ignore</button>`:''}<button data-x>Close</button></div>`;
+  pop.classList.add('open');
+  const r=el.getBoundingClientRect(),pw=pop.offsetWidth,ph=pop.offsetHeight;
+  pop.style.left=Math.max(8,Math.min(innerWidth-pw-8,r.left))+'px';
+  pop.style.top=(r.bottom+ph+12<innerHeight?r.bottom+8:Math.max(8,r.top-ph-8))+'px';
+}
+function closePop(){$('pop').classList.remove('open')}
+
+// ---------- sheets ----------
+function openSheet(id){closePop();document.querySelectorAll('.sheet').forEach(s=>s.classList.toggle('open',s.id===id));$('scrim').classList.add('open');if(id==='shFlags')renderFlags()}
+function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('open'));$('scrim').classList.remove('open')}
+function showSupport(t){$('support').textContent=t}
+
+// ---------- events ----------
+$('go').onclick=toggle;
+$('chap').onchange=e=>{saveSess();openChapter(e.target.value)};
+$('bFlags').onclick=()=>openSheet('shFlags');
+$('bScript').onclick=()=>{$('txt').value=store.get('script','');openSheet('shScript')};
+$('bSet').onclick=()=>openSheet('shSet');
+$('scrim').onclick=closeSheets;
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=closeSheets);
+$('useTxt').onclick=()=>{loadText($('txt').value,false);closeSheets()};
+$('sample').onclick=()=>{$('txt').value=SAMPLE};
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    let text;
+    if(/\.docx$/i.test(f.name)){await need('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js');text=(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value}
+    else if(/\.html?$/i.test(f.name)){const doc=new DOMParser().parseFromString(await f.text(),'text/html');doc.querySelectorAll('p,h1,h2,h3,h4,li,br,div').forEach(n=>n.append('\n'));text=doc.body.textContent}
+    else text=await f.text();
+    $('txt').value=text;
+  }catch(x){$('txt').value='';$('txt').placeholder='Couldn\'t read that file. Try saving it as .txt, or copy and paste the text here.'}
+};
+function need(src){return new Promise((ok,no)=>{if(window.mammoth)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)})}
+$('copyRep').onclick=e=>copy(report(),e.target);
+$('csv').onclick=e=>{const b=new Blob([csv()],{type:'text/csv'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(chapters[ci].title.replace(/[^\w ]+/g,'').trim()||'flags')+' flags.csv';document.body.append(a);a.click();a.remove()};
+$('clearCh').onclick=e=>{if(e.target.dataset.sure){sess=new Session(W);live=0;disp.forEach((d,j)=>paint(j));markHere();counts();saveSess();renderFlags();e.target.textContent='Clear this chapter';delete e.target.dataset.sure}else{e.target.dataset.sure=1;e.target.textContent='Tap again to clear';setTimeout(()=>{delete e.target.dataset.sure;e.target.textContent='Clear this chapter'},3000)}};
+$('showDone').onchange=renderFlags;
+$('resetClock').onclick=e=>{clock0=want?Date.now():0;store.set('clock0',clock0);flash(e.target,'Reset')};
+$('fl').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.jump){closeSheets();const k=+b.dataset.jump;live=k;markHere();follow(true)}
+  if(b.dataset.ign){ignore(b.dataset.ign.split(',').map(Number));renderFlags()}};
+$('script').onclick=e=>{const w=e.target.closest('.w');if(w)showPop(+w.dataset.d,w)};
+$('pop').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.here){sess.pos=+b.dataset.here;live=sess.pos;markHere();saveSess()}
+  if(b.dataset.ign)ignore(b.dataset.ign.split(',').map(Number));
+  closePop()};
+$('prompt').addEventListener('touchmove',()=>{holdScroll=Date.now()+4000},{passive:true});
+$('prompt').addEventListener('wheel',()=>{holdScroll=Date.now()+4000},{passive:true});
+$('prompt').addEventListener('scroll',closePop,{passive:true});
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('textarea,input,select'))return;
+  if(e.key===' '||e.key==='Enter'){e.preventDefault();toggle()}
+  if(e.key==='Escape'){closePop();closeSheets()}
+});
+const ro=new ResizeObserver(()=>document.documentElement.style.setProperty('--topH',$('top').offsetHeight+'px'));ro.observe($('top'));
+
+// ---------- start ----------
+bindSettings();applySettings();
+if(!SR){showSupport('This browser has no speech recognition. On the iPad, open this page in Safari.');setState('No speech recognition')}
+else showSupport('Speech recognition: Safari sends the audio to Apple to turn it into text. Your script never leaves this iPad.');
+const saved=store.get('script','');
+if(saved)loadText(saved,true);
+else $('script').innerHTML=`<div class="empty"><h1>Read along. It listens and marks what doesn't match.</h1><p>Load your chapter, put the iPad on the stand, and tap Start. Missed, swapped and added words get marked in the script as you go, and a pickup clears the mark.</p><div class="row"><button class="go" id="e1">Load a script</button><button id="e2">Try the sample passage</button></div></div>`;
+if(!saved){$('e1').onclick=()=>openSheet('shScript');$('e2').onclick=()=>loadText(SAMPLE,false)}
+}
+</script>
+</body>
+</html>
