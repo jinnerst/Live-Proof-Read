@@ -122,8 +122,8 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
   <header><h2>Script</h2><button data-close>Done</button></header>
   <div class="body">
     <label for="file">Open a manuscript</label>
-    <input type="file" id="file" accept=".txt,.md,.docx,.html,.htm,text/plain">
-    <p class="hint">Text, Word (.docx) or HTML. For a PDF, copy the text and paste it below.</p>
+    <input type="file" id="file" accept=".pdf,.txt,.md,.docx,.html,.htm,application/pdf,text/plain">
+    <p class="hint">PDF, Word (.docx), text or HTML.</p>
     <label for="txt">Or paste the text</label>
     <textarea id="txt" placeholder="Paste a chapter or the whole book. Lines that start with Chapter, Prologue, Epilogue or Part become chapters."></textarea>
     <div class="row"><button id="useTxt" class="go">Use this text</button><button id="sample">Load a sample passage</button></div>
@@ -370,8 +370,10 @@ function splitChapters(text){
     if(isHead(s)||!cur){cur={title:isHead(s)?s:'Opening',paras:[]};out.push(cur)}
     cur.paras.push({text:s,h:isHead(s)});
   }
-  if(out.length===1&&out[0].title==='Opening')out[0].title='Whole script';
-  return out;
+  // contents-page entries come through as chapters with almost nothing in them
+  const real=out.filter(c=>c.title==='Opening'||c.paras.reduce((n,p)=>n+p.text.split(/\s+/).length,0)>40);
+  if(real.length===1&&real[0].title==='Opening')real[0].title='Whole script';
+  return real;
 }
 function loadText(text,keepCh){
   text=text.trim();if(!text)return;
@@ -550,13 +552,62 @@ $('file').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   try{
     let text;
-    if(/\.docx$/i.test(f.name)){await need('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js');text=(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value}
+    if(/\.pdf$/i.test(f.name)||f.type==='application/pdf'){$('txt').value='';$('txt').placeholder='Reading the PDF…';text=await readPdf(f)}
+    else if(/\.docx$/i.test(f.name)){await need('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js');text=(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value}
     else if(/\.html?$/i.test(f.name)){const doc=new DOMParser().parseFromString(await f.text(),'text/html');doc.querySelectorAll('p,h1,h2,h3,h4,li,br,div').forEach(n=>n.append('\n'));text=doc.body.textContent}
     else text=await f.text();
     $('txt').value=text;
   }catch(x){$('txt').value='';$('txt').placeholder='Couldn\'t read that file. Try saving it as .txt, or copy and paste the text here.'}
 };
-function need(src){return new Promise((ok,no)=>{if(window.mammoth)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)})}
+function need(src,global){return new Promise((ok,no)=>{if(window[global||'mammoth'])return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)})}
+const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+// PDF -> text with paragraphs: rebuild lines from positions, drop running heads and page numbers,
+// join wrapped lines, and keep large-type lines (chapter headings) on their own.
+async function readPdf(f){
+  await need(PDFJS+'pdf.min.js','pdfjsLib');
+  try{const w=await (await fetch(PDFJS+'pdf.worker.min.js')).text();pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([w],{type:'text/javascript'}))}
+  catch(x){pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS+'pdf.worker.min.js'}
+  const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise,pages=[];
+  for(let n=1;n<=pdf.numPages;n++){
+    const tc=await (await pdf.getPage(n)).getTextContent(),lines=[];let cur=null;
+    for(const it of tc.items){
+      if(!it.str)continue;
+      const x=it.transform[4],y=it.transform[5],h=Math.abs(it.transform[3])||it.height||10;
+      if(!cur||Math.abs(y-cur.y)>h*0.5){cur={y,x,x2:x,t:'',h};lines.push(cur)}
+      if(cur.t&&x-cur.x2>h*0.15&&!/\s$/.test(cur.t)&&!/^\s/.test(it.str))cur.t+=' ';
+      cur.t+=it.str;cur.x2=Math.max(cur.x2,x+it.width);cur.h=Math.max(cur.h,h);
+    }
+    pages.push(lines.map(l=>(l.t=l.t.replace(/\s+/g,' ').trim(),l)).filter(l=>l.t));
+    if(n%20===0)$('txt').placeholder=`Reading the PDF… page ${n} of ${pdf.numPages}`;
+  }
+  const hs=pages.flat().map(l=>l.h).sort((a,b)=>a-b),body=hs[Math.floor(hs.length/2)]||10;
+  const key=t=>t.toLowerCase().replace(/\d+/g,'').trim(),count={};
+  pages.forEach(ls=>new Set(ls.map(l=>key(l.t))).forEach(k=>count[k]=(count[k]||0)+1));
+  const many=Math.max(3,pages.length*0.25);
+  const out=[];let para='',prev=null;
+  const flush=()=>{if(para.trim())out.push(para.trim());para=''};
+  for(const ls of pages){
+    const xs=ls.map(l=>Math.round(l.x)).sort((a,b)=>a-b),margin=xs[Math.floor(xs.length*0.2)]||0;
+    const maxW=Math.max(...ls.map(l=>l.x2-margin),1);
+    for(const l of ls){
+      const big=l.h>body*1.12;
+      if(!big&&/^[\divxlc.\s]+$/i.test(l.t))continue;               // page numbers
+      if(!big&&l.t.length<70&&count[key(l.t)]>=many)continue;        // running heads
+      if(big){
+        if(prev&&prev.big&&para.length<60){para+=' '+l.t}else{flush();para=l.t}
+        prev={big:true,short:true};continue;
+      }
+      const indent=l.x>margin+body*0.8;
+      const start=!prev||prev.big||indent||(prev.short&&prev.end);
+      if(start){flush();para=l.t}
+      else if(/[A-Za-z]-$/.test(para)&&/^[a-z]/.test(l.t))para=para.slice(0,-1)+l.t;
+      else para+=' '+l.t;
+      prev={big:false,short:(l.x2-margin)<maxW*0.8,end:/[.?!:"”’)…]$/.test(l.t)};
+    }
+  }
+  flush();
+  return out.join('\n\n');
+}
 $('copyRep').onclick=e=>copy(report(),e.target);
 $('csv').onclick=e=>{const b=new Blob([csv()],{type:'text/csv'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(chapters[ci].title.replace(/[^\w ]+/g,'').trim()||'flags')+' flags.csv';document.body.append(a);a.click();a.remove()};
 $('clearCh').onclick=e=>{if(e.target.dataset.sure){sess=new Session(W);live=0;disp.forEach((d,j)=>paint(j));markHere();counts();saveSess();renderFlags();e.target.textContent='Clear this chapter';delete e.target.dataset.sure}else{e.target.dataset.sure=1;e.target.textContent='Tap again to clear';setTimeout(()=>{delete e.target.dataset.sure;e.target.textContent='Clear this chapter'},3000)}};
